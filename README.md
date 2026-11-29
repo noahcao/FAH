@@ -44,7 +44,7 @@ Required files (default root: `~/.cache/fah`, overridden by `$FAH_HOME`):
    ```
    ```text
    weights/{fah-s,fah-b,fah,fah-h}/{model.pt,config.json,contact.pt,contact_video.pt}
-   weights/shared/{detector.pt,mesh_fitter.pt,video_refiner.pt,camera_motion.pt,mhr_fitter.pt}
+   weights/shared/{detector.pt,mesh_fitter.pt,video_refiner.pt,camera_motion.pt,mhr_fitter.pt,hand_verifier.pt}
    ```
    Verify the inference-only download on Linux with:
    ```bash

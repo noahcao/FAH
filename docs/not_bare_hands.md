@@ -10,7 +10,7 @@ unchanged. Pass the options as keyword arguments, e.g. `fah.load("fah", mode="vi
 | `refiner_fill_guard=True` | the video smoother fills a missed frame only if the filled hand stays within 5 cm of the last real hand |
 | `out_min_px=24` | drop output boxes whose longer side is under 24 px |
 | `body_pose=True` (+ `body_*`) | use body keypoints (RT-DETR + ViTPose from Hugging Face) to recover occluded or blurred hands at the arm |
-| `verifier=<checkpoint>` | second-stage check that a box is a worn hand, not an empty glove; the checkpoint is released separately |
+| `verifier=<weights>/shared/hand_verifier.pt` | second-stage check that a box is a worn hand, not an empty glove (DINOv2-S features + a small head; the threshold is stored in the checkpoint) |
 | `body_gpu_pre`, `body_lazy`, `verifier_fast`, `verifier_track` | faster body and verifier paths (near-identical outputs on our benchmarks) |
 | `vcam=0.25` | virtual camera for far, small hands outside the crop range seen in metric training |
 | `FAH(..., fab_anchor=FABAnchor(source))` | place far hands at the wrist depth of the [FAB](https://github.com/noahcao/FAB) body model (`fah/fab_anchor.py`) |
