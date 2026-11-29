@@ -12,6 +12,13 @@ FAH-L reaches **4.31 mm HOT3D PA-MPJPE at 65 fps** with mesh fitting on an RTX 4
 FAH-S runs at 101 fps with fitting, or 125 fps without fitting, parts or contact.
 See the [project page][page] for results, videos and image credits.
 
+## Updates
+
+- **2026-11-29: gloved, tool-holding and far hands.** Opt-in video and world options: track rules, a gap-fill guard,
+  a hand verifier, body-pose context, and far-hand depth from `vcam` and FAB anchoring. Off by default
+  ([#2](https://github.com/noahcao/FAH/pull/2), [options](docs/not_bare_hands.md)).
+- **2026-10-31:** initial release.
+
 ## Install
 
 Python 3.10+ and PyTorch 2.1+ are required. From a clone:
@@ -37,7 +44,7 @@ Required files (default root: `~/.cache/fah`, overridden by `$FAH_HOME`):
    ```
    ```text
    weights/{fah-s,fah-b,fah,fah-h}/{model.pt,config.json,contact.pt,contact_video.pt}
-   weights/shared/{detector.pt,mesh_fitter.pt,video_refiner.pt,camera_motion.pt,mhr_fitter.pt}
+   weights/shared/{detector.pt,mesh_fitter.pt,video_refiner.pt,camera_motion.pt,mhr_fitter.pt,hand_verifier.pt}
    ```
    Verify the inference-only download on Linux with:
    ```bash

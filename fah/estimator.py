@@ -90,6 +90,16 @@ def perspective_view(K, box):
     return R, Kv, Kv @ R @ np.linalg.inv(K)
 
 
+def virtual_cam_int(batch, r):
+    K = batch["cam_int"]
+    c = batch["bbox_center"][:, 0].to(K)
+    k = torch.clamp(r * K[:, 0, 0] / batch["bbox_scale"][:, 0, 0].to(K), min=1.0)
+    Kv = K.clone()
+    Kv[:, 0, 0], Kv[:, 1, 1] = K[:, 0, 0] / k, K[:, 1, 1] / k
+    Kv[:, :2, 2] = c - (c - K[:, :2, 2]) / k[:, None]
+    return torch.where((k > 1)[:, None, None], Kv, K)
+
+
 def warp_points(H, uv):
     p = np.concatenate([np.asarray(uv, np.float64), np.ones((len(uv), 1))], 1) @ H.T
     return p[:, :2] / p[:, 2:]
@@ -216,8 +226,10 @@ class HandEstimator:
         lift_2d=False,
         surface_smooth=0,
         persp_crop=False,
+        vcam=0.0,
     ):
         self.model = model
+        self.vcam = vcam
         # crops from a virtual camera rotated onto each box-centre ray (homography warp, on-axis view of off-axis
         # hands); outputs are mapped back to the real camera
         self.persp_crop = persp_crop
@@ -510,6 +522,8 @@ class HandEstimator:
         outputs = []
         for i in range(0, len(crops), self.max_batch_size):
             batch = self._make_batch(crops[i : i + self.max_batch_size])
+            if getattr(self, "vcam", 0) > 0:
+                batch["cam_int"] = virtual_cam_int(batch, self.vcam)
             kh = getattr(self.model, "keypoint_head", None)
             if kh is not None:  # part maps off: the part head is not run (its own graphs: the flag is part of the key)
                 kh.parts_on = batch["parts_on"] = bool(getattr(self, "parts", True))

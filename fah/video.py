@@ -190,11 +190,12 @@ class TrackProposals:
     (b) gate the refiner's gap fill of tracks the proposal found empty. Online: only past frames are used."""
 
     def __init__(self, max_missing=3, min_hits=2, enlarge=1.1, cover_iou=0.5, cover_score=0.25, match_iou=0.3, vel_ema=0.5,
-                 min_inside=0.6, cover_ioa=0.7, match_wrist=0.0):
+                 min_inside=0.6, cover_ioa=0.7, match_wrist=0.0, ema=0.0):
         self.max_missing, self.min_hits, self.enlarge, self.cover_ioa = max_missing, min_hits, enlarge, cover_ioa
         self.match_wrist = match_wrist  # > 0: hands join tracks by wrist distance (palm lengths) to the predicted wrist; 0: box IoU
         self.cover_iou, self.cover_score, self.match_iou, self.vel_ema = cover_iou, cover_score, match_iou, vel_ema
         self.min_inside = min_inside  # a predicted box must keep this fraction of its area inside the image
+        self.ema = ema
         self.reset()
 
     def reset(self):
@@ -223,12 +224,12 @@ class TrackProposals:
             out.append((tr, b))
         return out
 
-    def proposals(self, boxes, scores, hw):
+    def proposals(self, boxes, scores, hw, skip=()):
         """Boxes (n, 4), sides (n,) and track ids for the confirmed tracks without a confident detector box (score >=
         cover_score, _covers) at their predicted position; the boxes enlarged and clipped to the image."""
         props, sides, ids = [], [], []
         for tr, b in self.predicted(hw):
-            if tr["hits"] < self.min_hits:
+            if tr["hits"] < self.min_hits or tr["id"] in skip:
                 continue
             if any(s >= self.cover_score and self._covers(d, b) for d, s in zip(boxes, scores)):
                 continue
@@ -248,6 +249,17 @@ class TrackProposals:
         x2, y2 = np.minimum(b[2:], d[2:])
         ab, ad = (b[2] - b[0]) * (b[3] - b[1]), (d[2] - d[0]) * (d[3] - d[1])
         return max(x2 - x1, 0) * max(y2 - y1, 0) >= self.cover_ioa * ab and ad <= 3 * ab
+
+    def match(self, boxes, min_hits=1, exclude=(), min_iou=0.0):
+        pred = [(tr, b) for tr, b in self.predicted() if tr["hits"] >= min_hits and tr["id"] not in exclude]
+        pairs = sorted((-box_iou(b, d), i, k) for i, d in enumerate(boxes) for k, (tr, b) in enumerate(pred)
+                       if (box_iou(b, d) >= self.match_iou or self._covers(d, b)) and box_iou(b, d) >= min_iou)
+        out, used = [None] * len(boxes), set()
+        for _, i, k in pairs:
+            if out[i] is None and k not in used:
+                out[i] = pred[k][0]
+                used.add(k)
+        return out
 
     def expected(self, track_id):
         """The track's last 2D joints moved by its velocity to the current frame (21, 2), or None."""
@@ -302,6 +314,9 @@ class TrackProposals:
                         kp=np.asarray(h["keypoints_2d"], np.float64).copy())
             if not prop:
                 best["since_det"] = 0
+                if self.ema > 0 and "det_score" in h:
+                    x, e = (h["det_score"], h.get("presence", 1.0)), best.get("ema")
+                    best["ema"] = x if e is None else tuple(self.ema * a + (1 - self.ema) * b for a, b in zip(e, x))
             h["vd_track"] = best["id"]
         self.tracks = [tr for tr in self.tracks if tr["since_det"] <= self.max_missing]
 
@@ -315,7 +330,7 @@ class LearnedSmoother:
     kernels and outputs)."""
 
     def __init__(self, ckpt, blend=0.75, device="cpu", gap=2, max_shift=0.05, cuda_graph=False, mesh_follow=False, euro=None,
-                 anchor_2d=False, keep_2d=False, euro_2d=None):
+                 anchor_2d=False, keep_2d=False, euro_2d=None, fill_guard=False):
         import torch
         from train.temporal import TemporalRefiner
 
@@ -332,6 +347,7 @@ class LearnedSmoother:
         self.keep_2d = keep_2d  # 2D = the per-frame model's own 2D (the refiner changes 3D / mesh only)
         self.euro_2d = euro_2d  # (min_cutoff, beta per px/s): One Euro filter on the exported 2D joints (visual coherence)
         self.cuda_graph, self.graph = cuda_graph and str(device).startswith("cuda"), None
+        self.fill_guard = fill_guard
         self.no_fill = set()  # track ids (hand["vd_track"]) not to gap-fill this frame (set by the caller: the video detector)
         self.reset()
 
@@ -405,6 +421,10 @@ class LearnedSmoother:
                    if h.get(k) is not None}
             if not fill and np.linalg.norm(root - j3[0]) > self.max_shift:  # out-of-distribution guard
                 root = j3[0]
+            if fill and getattr(self, "fill_guard", False) and np.linalg.norm(root - j3[0]) > self.max_shift:
+                assert hands[-1] is h
+                del hands[-1]
+                continue
             same = "keypoints_3d_mano" not in h or np.allclose(h["keypoints_3d"], h["keypoints_3d_mano"])  # decoder-free
             new = (rel if fill else self.blend * rel + (1 - self.blend) * (j3 - j3[:1])) + root
             shift = root - j3[0]

@@ -286,7 +286,7 @@ class FAH:
 
     def __init__(self, model="fah", mode="image", weights=DEFAULT_WEIGHTS, device="auto", sam3d=DEFAULT_SAM3D,
                  trt_dir="", mano_dir=None, fps=30.0, mesh="mano", tips=True, coreml=False, contact=False,
-                 parts=False, contact_video=None, **overrides):
+                 parts=False, contact_video=None, fab_anchor=None, **overrides):
         if mano_dir:
             os.environ["MANO_DIR"] = mano_dir
         elif "MANO_DIR" not in os.environ and os.path.isdir(os.path.join(FAH_HOME, "mano")):
@@ -298,10 +298,18 @@ class FAH:
                                 contact_video=contact_video, fps=fps, **overrides)
         self.method = FAHMethod(**self.args)
         self.camera_head = camera_head(weights)
+        self.fab_anchor = None
+        if fab_anchor is not None:
+            from .fab_anchor import FABAnchor
+
+            self.fab_anchor = fab_anchor if isinstance(fab_anchor, FABAnchor) else FABAnchor(fab_anchor)
         self.reset()
 
     def reset(self):
         self.method.reset()
+        self.t = 0
+        if getattr(self, "fab_anchor", None) is not None:
+            self.fab_anchor.reset()
 
     def __call__(self, image_bgr, K=None):
         if K is None:
@@ -313,6 +321,9 @@ class FAH:
             for h in hands:
                 if h.get("verts3d") is not None and not h.get("mesh_param"):
                     h["verts3d_dense"] = h.pop("verts3d")
+        if self.fab_anchor is not None:
+            self.fab_anchor.anchor(hands, K, self.t, image_bgr)
+        self.t += 1
         return hands
 
     @property
