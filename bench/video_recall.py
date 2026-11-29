@@ -1,4 +1,4 @@
-"""Video recall of hands in FAH video / world mode (made for the internal UMI clips: eval only, never training data):
+"""Video recall of hands in FAH video / world mode (made for egocentric and UMI-style manipulation clips; eval only):
 keyframes for labelling, runs of the video pipeline, and metrics: per-frame box recall / precision at IoU 0.5 on the
 labelled keyframes, plus track flicker (on -> off switches per GT hand, GT boxes interpolated between keyframes) and
 fragmentation (output track ids per GT hand).
@@ -400,7 +400,7 @@ def score_run(ann, run_dir, every, iou_thr=0.5, on_iou=0.3):
 
 def small_view(ann, run_dir, iou_thr=0.5, small=16.0, near=0.5):
     """Reporting view for tiny hands (GT longer side < small px): recall at iou_thr, and the share of GT hands with an
-    output hand whose 2D wrist lies within near x hand size of the GT box (a box-based wrist proxy: the internal GT has
+    output hand whose 2D wrist lies within near x hand size of the GT box (a box-based wrist proxy: the box GT has
     no wrist point). Per group: all / tool / bare."""
     runs, st = {}, {}
     for r in ann["images"]:
