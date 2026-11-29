@@ -16,8 +16,8 @@ unchanged. Pass the options as keyword arguments, e.g. `fah.load("fah", mode="vi
 | `FAH(..., fab_anchor=FABAnchor(source))` | place far hands at the wrist depth of the [FAB](https://github.com/noahcao/FAB) body model (`fah/fab_anchor.py`) |
 
 On CORE4D egocentric video (12 clips, hands of 24 px and up), track rules + fill guard + `out_min_px` raise
-recall / precision from 0.846 / 0.877 to 0.864 / 0.892 at 23.7 fps (25.0 fps without them, L4, 1080p).
-Adding the verifier gives 0.864 / 0.895, and adding body pose as well gives 0.871 / 0.888 at 13.8 fps.
+recall / precision from 0.846 / 0.877 to 0.864 / 0.892 at 1.05x the release's time per frame (1080p).
+Adding the verifier gives 0.864 / 0.895 (1.14x), and adding body pose as well gives 0.871 / 0.888 (1.81x).
 With the verifier configurations, HOT3D bare-hand recall stays at 0.998, and the full set leaves 3D error unchanged
 (10.3 mm MPJPE).
 On CMU Panoptic far hands, `vcam` lowers wrist error from 374 to 227 mm (2x downscaled views), and the FAB anchor
