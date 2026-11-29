@@ -51,14 +51,18 @@ class FAHMethod:
     def __init__(self, checkpoint="checkpoints/sam-3d-body-dinov3/model.ckpt", device="auto",
                  input_size=None, decoder_depth=None, dtype=None, det_conf=0.3, cuda_graph=False, student=None, fast_det=False, compile=False, finetune_ckpt=None, det_every=1,
                  masks=False, detector_weights="", detector="wilor", refine_box_iters=0, recrop_border=0.0, bbox_padding=0.9, min_crop=0.0, gpu_crop=False, gpu_frame=False, fast_batch=False, det_half=False, det_iou=None, det_trt="", pose_trt="", smooth=False, fps=30.0,
-                 beta_trans=20.0, beta_rel=40.0, verify=False, presence_thresh=0.5, side_thresh=0.5, fuse_thresh=0.25, warp_size=None, det_size=None, refine_mesh_iters=0, refiner=None, refiner_blend=0.75, mesh_follow=False, refiner_euro=None, refiner_anchor_2d=False, refiner_keep_2d=False, refiner_euro_2d=None, mesh_fit=0, mesh_fit_warm=0, mesh_fit_wv=0.3, mesh_fit_every=1, mesh_fit_lmf="", mesh_fit_stride=1, mesh_fit_jac="ad", mesh_align_2d=True, mesh_align_tipend=False, mesh_align_surface=False, tip_extend=0.0, mano_head=True, surface_conf=0.0, heatmap_local=0, heatmap_local_gate=0.0, lift_2d=False, side_memory=0.0, surface_smooth=0,
+                 beta_trans=20.0, beta_rel=40.0, verify=False, presence_thresh=0.5, side_thresh=0.5, fuse_thresh=0.25, warp_size=None, det_size=None, refine_mesh_iters=0, refiner=None, refiner_blend=0.75, mesh_follow=False, refiner_euro=None, refiner_anchor_2d=False, refiner_keep_2d=False, refiner_euro_2d=None, refiner_fill_guard=False, mesh_fit=0, mesh_fit_warm=0, mesh_fit_wv=0.3, mesh_fit_every=1, mesh_fit_lmf="", mesh_fit_stride=1, mesh_fit_jac="ad", mesh_align_2d=True, mesh_align_tipend=False, mesh_align_surface=False, tip_extend=0.0, mano_head=True, surface_conf=0.0, heatmap_local=0, heatmap_local_gate=0.0, lift_2d=False, side_memory=0.0, surface_smooth=0,
                  det_masks=False, parts_in_mask=True, contain_thresh=1.0, pair_keep=0.0, pair_fuse=None, pair_probe=0.0, pair_wrist=0.0, pair_wrist_side=0.0, mask_split=True, side_track=False, st_margin=1.0, st_n=3, st_lock=1.5, st_lock_hits=3, st_iou=0.3, st_amb=0.1, st_cap=3.0, edge_score=0.0, edge_track=False, tf32=False,
-                 mano_vertex_regressor=VERTEX_REGRESSOR, mano_regressor=None, persp_crop=False, base_weights=True,
+                 mano_vertex_regressor=VERTEX_REGRESSOR, mano_regressor=None, persp_crop=False, vcam=0.0, base_weights=True,
                  pose_coreml="", pose_coreml_units="CPU_AND_GPU", det_coreml="", det_coreml_units="ALL", mesh_fit_device=None, mesh_fit_centre=False, mesh_fit_fd_eps=1e-3, refiner_device=None,
                  mhr_fit=0, mhr_fit_wv=0.3, mhr_fit_init="", mhr_fit_vreg="", mhr_fit_asset="", mhr_fit_align_2d=True, mhr_fit_args=None,
                  vd_propose=False, vd_max_missing=3, vd_min_hits=2, vd_enlarge=1.1, vd_cover_iou=0.5, vd_cover_score=0.25, vd_prop_score=0.05,
                  vd_presence=None, vd_dedup=0.15, vd_consist=0.3, vd_gate_fill=False, vd_min_inside=0.3,
-                 vd_dedup_wrist=0.0, vd_match_wrist=0.0, parts=True, contact_ckpt="", contact_video="", contact_smooth=1, contact_h=None, **_):
+                 vd_dedup_wrist=0.0, vd_match_wrist=0.0, vd_low=0.0, vd_hits=None, vd_ema=0.0, vd_relax=None, vd_low_wrist=0.0, vd_low_iou=0.0, vd_weak=0.0, vd_weak_decay=0.8, vd_low_jbox=0.0, keep_side=0.0, vd_low_sep=0.0, vd_min_px=0.0, body_pose=False, body_det="PekingU/rtdetr_r50vd_coco_o365",
+                 body_model="usyd-community/vitpose-base-simple", body_person=0.4, body_kp=0.3, body_every=1, body_roi=0.0, body_roi_k=0.35,
+                 body_roi_size=0.75, body_roi_wrist=1.0, body_redetect=0.0, body_near=0.0, body_relax=None, body_low=0.0, body_roi_jbox=0.0, body_one=False, body_min_px=0.0, out_min_px=0.0, body_gpu_pre=False, body_amp="", body_lazy=False, verifier="", verifier_thresh=0.0, verifier_fuse=0.0,
+                 verifier_fast=False, verifier_track=False,
+                 verifier_band=None, parts=True, contact_ckpt="", contact_video="", contact_smooth=1, contact_h=None, **_):
         device = pick_device(device)
         self.tf32 = bool(tf32)  # TF32 tensor cores for the fp32 parts of the pose model (point-head einsums / linears), per call
         model, cfg = load_hand_model(checkpoint, device=device, backbone_dtype=dtype, verbose=False, weights=base_weights)
@@ -121,7 +125,8 @@ class FAHMethod:
                 del model.mano_head
         if ft is not None and not decoder_depth:  # early-exit decoder trained with train/finetune.py --decoder_depth
             decoder_depth = ft.get("args", {}).get("decoder_depth") or None
-        self.detector = build_hand_detector(detector, device=device, conf=det_conf, fast=fast_det, weights=detector_weights,
+        self.det_conf, self.vd_low = det_conf, vd_low
+        self.detector = build_hand_detector(detector, device=device, conf=min([det_conf] + [x for x in (vd_low, body_low) if x > 0]), fast=fast_det, weights=detector_weights,
                                             **({"imgsz": det_size} if det_size else {}), **({"half": True} if det_half else {}),
                                             **({"iou": det_iou} if det_iou else {}), **({"trt": os.path.expandvars(det_trt)} if det_trt else {}),
                                             **({"coreml": os.path.expandvars(det_coreml), "coreml_units": det_coreml_units} if det_coreml else {}))
@@ -155,6 +160,7 @@ class FAHMethod:
                                  compile=compile, warp_size=warp_size, refine_mesh_iters=refine_mesh_iters,
                                  surface_conf=surface_conf, heatmap_local=heatmap_local, heatmap_local_gate=heatmap_local_gate, lift_2d=lift_2d, surface_smooth=surface_smooth,
                                  **({"persp_crop": True} if persp_crop else {}),  # virtual camera rotated onto each box-centre ray
+                                 **({"vcam": vcam} if vcam else {}),
                                  **({"mano_regressor_path": mano_regressor} if mano_regressor else {}))  # MHR -> MANO21 joints
         self.est.parts = parts  # False: no part maps (the other outputs unchanged)
         kh = getattr(model, "keypoint_head", None)
@@ -187,6 +193,7 @@ class FAHMethod:
         self.refiner_anchor_2d = refiner_anchor_2d  # video 2D = per-frame 2D + the refiner's change of the projection
         self.refiner_keep_2d = refiner_keep_2d  # video 2D = per-frame 2D (refiner changes 3D / mesh only)
         self.refiner_euro_2d = refiner_euro_2d  # [min_cutoff, beta per px/s]: One Euro filter on the exported 2D joints
+        self.refiner_fill_guard = refiner_fill_guard
         self.refiner_device = refiner_device  # device of the refiner (default: the model's; "cpu" on Apple silicon: 0.8 vs 2.4 ms on MPS)
         self.mesh_fit = mesh_fit  # > 0: Gauss-Newton iterations of a MANO fit to the dense surface (mesh output)
         self.mesh_align_2d = mesh_align_2d  # fitted mesh placed rigidly onto the 2D joints (PnP)
@@ -253,8 +260,35 @@ class FAHMethod:
         self.vd_dedup_wrist = vd_dedup_wrist
         self.vd_consist = vd_consist  # a proposal is kept only if its 2D joints stay within this x the box diagonal of its track's predicted joints
         self.vd_gate_fill = vd_gate_fill  # no refiner gap fill for a track whose proposal found no hand (presence below its threshold) or that left the image
+        self.vd_hits, self.vd_ema, self.vd_relax = vd_min_hits if vd_hits is None else vd_hits, vd_ema, vd_relax
+        self.vd_low_wrist, self.vd_low_iou, self.vd_weak = vd_low_wrist, vd_low_iou, vd_weak
+        self.vd_low_jbox = vd_low_jbox
+        self.keep_side = keep_side
+        self.vd_low_sep = vd_low_sep
+        self.vd_min_px = vd_min_px
+        self.body = None
+        if body_pose:
+            from fah.body import BodyPose
+
+            self.body = BodyPose(device, body_det, body_model, body_person, **({"gpu_pre": True} if body_gpu_pre else {}),
+                                 **({"amp": body_amp} if body_amp else {}))
+        self.body_kp, self.body_every, self.body_roi, self.body_roi_k, self.body_roi_size = body_kp, body_every, body_roi, body_roi_k, body_roi_size
+        self.body_roi_wrist, self.body_redetect, self.body_near, self.body_relax, self.body_low = body_roi_wrist, body_redetect, body_near, body_relax, body_low
+        self.body_roi_jbox = body_roi_jbox
+        self.body_one = body_one
+        self.body_min_px = body_min_px
+        self.out_min_px = out_min_px
+        self.verifier = None
+        if verifier:
+            from fah.hand_verifier import HandVerifier
+
+            self.verifier = HandVerifier(os.path.expandvars(verifier), device=device, half=True)
+        self.verifier_thresh, self.verifier_fuse, self.verifier_band = verifier_thresh, verifier_fuse, verifier_band
+        self.verifier_fast, self.verifier_track, self._ver_cache = verifier_fast, verifier_track, {}
+        self.body_lazy = body_lazy
+        self._body_k = 0
         self.vd_args = dict(max_missing=vd_max_missing, min_hits=vd_min_hits, enlarge=vd_enlarge, cover_iou=vd_cover_iou, cover_score=vd_cover_score,
-                            min_inside=vd_min_inside, match_wrist=vd_match_wrist)  # leaving: predicted box < min_inside in the image
+                            min_inside=vd_min_inside, match_wrist=vd_match_wrist, **({"ema": vd_ema if vd_ema > 0 else vd_weak_decay} if vd_ema > 0 or vd_weak > 0 else {}))  # leaving: predicted box < min_inside in the image
         self._vd = self.vd_last = None
         # video contact (fah.contact_video): online over a clip's frames (reset() per clip), fed the per-frame hands from
         # before the video refiner (what it was trained on); its outputs are added to the same hands
@@ -267,6 +301,8 @@ class FAHMethod:
 
     def reset(self):  # new clip
         self._fit_prev = {}
+        self._ver_cache = {}
+        self._body_k = 0
         if getattr(self, "_vc", None) is not None:
             self._vc.reset()
         self.prev = []
@@ -278,7 +314,8 @@ class FAHMethod:
                 self.tracker = LearnedSmoother(self.refiner, self.refiner_blend, device=getattr(self, "refiner_device", None) or self.est.model.device,
                                                cuda_graph=self.refiner_graph, mesh_follow=self.mesh_follow,
                                                euro=self.refiner_euro, anchor_2d=self.refiner_anchor_2d,
-                                               keep_2d=self.refiner_keep_2d, euro_2d=self.refiner_euro_2d)
+                                               keep_2d=self.refiner_keep_2d, euro_2d=self.refiner_euro_2d,
+                                               **({"fill_guard": True} if getattr(self, "refiner_fill_guard", False) else {}))
             self.tracker.reset()
         elif self.smooth:
             from fah.video import HandTracker
@@ -292,6 +329,34 @@ class FAHMethod:
 
             self._vd = TrackProposals(**self.vd_args)
 
+    def _body_redetect(self, image_bgr, persons, boxes, scores, is_right):
+        import cv2
+        from bench.common import box_iou
+
+        ih, iw = image_bgr.shape[:2]
+        last = getattr(self.detector, "last", None)
+        nb, ns, nr = [boxes], [scores], [is_right]
+        for p in persons:
+            x0, y0, x1, y1 = p["box"]
+            m = 0.1 * max(x1 - x0, y1 - y0)
+            x0, y0, x1, y1 = int(max(x0 - m, 0)), int(max(y0 - m, 0)), int(min(x1 + m, iw)), int(min(y1 + m, ih))
+            if x1 - x0 < 8 or y1 - y0 < 8:
+                continue
+            f = min(self.body_redetect, 640.0 / max(x1 - x0, y1 - y0))
+            if f < 1.25:
+                continue
+            b, sc, r = self.detector(cv2.resize(image_bgr[y0:y1, x0:x1], None, fx=f, fy=f, interpolation=cv2.INTER_LINEAR))
+            b = np.asarray(b, np.float32).reshape(-1, 4) / f + np.array([x0, y0, x0, y0], np.float32)
+            have = np.concatenate(nb)
+            new = [j for j in range(len(b)) if not any(box_iou(b[j], d) >= 0.5 for d in have)]
+            if new:
+                nb.append(b[new])
+                ns.append(np.asarray(sc, np.float32)[new])
+                nr.append(np.asarray(r, bool)[new])
+        if last is not None:
+            self.detector.last = last
+        return np.concatenate(nb), np.concatenate(ns), np.concatenate(nr)
+
     @frame_cache()
     def _verified(self, image_bgr, K):
         from bench.common import box_iou
@@ -299,15 +364,81 @@ class FAHMethod:
         # video with det_every > 1: decoder-predicted boxes of the previous frame between detector frames
         boxes, scores, is_right = self.schedule(image_bgr, self.prev) if self.schedule is not None else self.detector(image_bgr)
         vd = getattr(self, "_vd", None) if self.tracker is not None else None  # video detector (video mode only)
-        n_det = len(boxes)
+        arms_, bnear, barm, roi_arm, persons = None, None, None, [], None
+        deferred = False
+        if getattr(self, "body", None) is not None:
+            from fah.body import arms, nearest_arm
+
+            boxes, scores, is_right = np.asarray(boxes, np.float32).reshape(-1, 4), np.asarray(scores, np.float32), np.asarray(is_right, bool)
+            due = self.tracker is None or self._body_k % self.body_every == 0
+            if due and getattr(self, "body_lazy", False) and self.body_roi <= 0 and self.body_redetect <= 0:
+                side = np.maximum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]) if len(boxes) else np.zeros(0)
+                deferred = not bool(np.any((scores <= self.det_conf) & (side >= getattr(self, "body_min_px", 0))))
+            if due and not deferred:
+                persons = self.body(image_bgr)
+                self.body_last = dict(frame=self._body_k, persons=persons)
+                arms_ = arms(persons, self.body_kp, self.body_roi_k)
+                if self.body_redetect > 0 and persons:
+                    boxes, scores, is_right = self._body_redetect(image_bgr, persons, boxes, scores, is_right)
+            self._body_k += 1
+            if arms_ is not None and self.body_near > 0:
+                barm = nearest_arm(boxes, arms_, self.body_near)
+                bnear = barm >= 0
+                if getattr(self, "body_min_px", 0) > 0 and len(boxes):
+                    big = np.maximum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]) >= self.body_min_px
+                    barm, bnear = np.where(big, barm, -1), bnear & big
+            if self.body_low > 0 and not getattr(self, "vd_low", 0) > 0:
+                k = scores > self.det_conf if bnear is None else (scores > self.det_conf) | bnear
+                boxes, scores, is_right = boxes[k], scores[k], is_right[k]
+                bnear, barm = (bnear[k], barm[k]) if bnear is not None else (None, None)
+        low = None
+        if getattr(self, "vd_low", 0) > 0:
+            boxes, scores, is_right = np.asarray(boxes, np.float32).reshape(-1, 4), np.asarray(scores, np.float32), np.asarray(is_right, bool)
+            hi = scores > self.det_conf if bnear is None else (scores > self.det_conf) | bnear
+            lo_k = ~hi
+            if getattr(self, "vd_min_px", 0) > 0:
+                lo_k = lo_k & (np.maximum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]) >= self.vd_min_px)
+            low = (boxes[lo_k], scores[lo_k])
+            boxes, scores, is_right = boxes[hi], scores[hi], is_right[hi]
+            bnear, barm = (bnear[hi], barm[hi]) if bnear is not None else (None, None)
+        n_det = n_hi = len(boxes)
+        track_rules = vd is not None and (low is not None or getattr(self, "vd_ema", 0) > 0 or getattr(self, "vd_relax", None) is not None)
+        vw = getattr(self, "vd_weak", 0)
+        weak = lambda tr: not vw or (tr.get("ema") is not None and tr["ema"][0] < vw)
         if vd is not None:  # track-propagated proposals after the detector boxes, one pose call
-            pb, ps, pid = vd.proposals(boxes, scores, image_bgr.shape[:2])
+            skip, trk, lexp = (), [], []
+            if track_rules:
+                trk = vd.match(boxes)
+                if low is not None and len(low[0]):
+                    lt = vd.match(low[0], self.vd_hits, exclude={tr["id"] for tr in trk if tr is not None},
+                                  **({"min_iou": self.vd_low_iou} if getattr(self, "vd_low_iou", 0) > 0 else {}))
+                    sel = [i for i, tr in enumerate(lt) if tr is not None and weak(tr)]
+                    if sel:
+                        boxes, scores = np.concatenate([boxes, low[0][sel]]), np.concatenate([scores, low[1][sel]])
+                        is_right = np.concatenate([np.asarray(is_right, bool), np.array([lt[i]["is_right"] for i in sel], bool)])
+                        trk += [lt[i] for i in sel]
+                        lexp = [vd.expected(lt[i]["id"]) for i in sel]
+                        skip = {lt[i]["id"] for i in sel}
+                        n_det = len(boxes)
+            pb, ps, pid = vd.proposals(boxes, scores, image_bgr.shape[:2], skip)
             expect = [vd.expected(k) for k in pid]  # the track's last 2D joints moved by its velocity
-            self.vd_last, self._vd_empty = dict(props=len(pb)), set(vd.leaving)
+            self.vd_last, self._vd_empty = dict(props=len(pb), **({"low": n_det - n_hi} if track_rules else {})), set(vd.leaving)
             if len(pb):
                 boxes = np.concatenate([np.asarray(boxes, np.float32).reshape(-1, 4), pb])
                 scores = np.concatenate([np.asarray(scores, np.float32), np.full(len(pb), self.vd_prop_score, np.float32)])
                 is_right = np.concatenate([np.asarray(is_right, bool), ps])
+        n_roi0 = len(boxes)
+        if arms_ and getattr(self, "body_roi", 0) > 0:
+            from fah.body import wrist_rois
+
+            rb, eb = wrist_rois(arms_, self.body_roi_k, self.body_roi_size, image_bgr.shape[:2]), np.asarray(boxes, np.float32).reshape(-1, 4)
+            inside = lambda b, d: d[0] <= (b[0] + b[2]) / 2 <= d[2] and d[1] <= (b[1] + b[3]) / 2 <= d[3]
+            sel = [j for j, b in enumerate(rb) if not any(box_iou(b, d) >= 0.3 or inside(b, d) for d in eb)]
+            if sel:
+                roi_arm = [arms_[j] for j in sel]
+                boxes = np.concatenate([eb, rb[sel]])
+                scores = np.concatenate([np.asarray(scores, np.float32), np.array([self.body_roi * a["conf"] for a in roi_arm], np.float32)])
+                is_right = np.concatenate([np.asarray(is_right, bool), np.array([a["is_right"] for a in roi_arm], bool)])
         if len(boxes) == 0:
             return []
         lo = np.zeros(len(boxes))
@@ -336,7 +467,7 @@ class FAHMethod:
                 iou[i, :], iou[:, j] = 0, 0
             if vd is not None:  # proposals: their track's state
                 by_track = {q.get("vd_track"): q for q in self.prev}
-                for i in range(n_det, len(boxes)):
+                for i in range(n_det, n_det + len(pid)):
                     q = by_track.get(pid[i - n_det])
                     if q is not None and bool(q["is_right"]) == bool(is_right[i]):
                         lo[i], kc[i], lock[i], age[i] = q.get("side_lo", 0.0), q.get("side_k", 0), q.get("side_lock", False), q.get("side_age", 0)
@@ -395,21 +526,120 @@ class FAHMethod:
                 d = np.linalg.norm(np.asarray(h["keypoints_2d"], np.float64) - e, axis=-1).mean()
                 return d < self.vd_consist * np.hypot(*(e.max(0) - e.min(0)))
 
+            ex = lambda i: lexp[i - n_hi] if i < n_det else expect[i - n_det]
+            lw = getattr(self, "vd_low_wrist", 0)
+            if lw > 0:
+                from fah.video import wrist_dist
+            near = lambda h, i: i >= n_det or not lw or ex(i) is None or wrist_dist(h["keypoints_2d"], ex(i)) < lw
             for i, h in enumerate(hands):
-                h["vd_prop"] = i >= n_det
-                h["vd_ok"] = i < n_det or consistent(h, expect[i - n_det])
+                h["vd_prop"] = n_det <= i < n_roi0
+                h["vd_ok"] = i < n_hi or i >= n_roi0 or (consistent(h, ex(i)) and near(h, i))
             for i, o in other:
                 o["vd_prop"] = hands[i]["vd_prop"]
-                o["vd_ok"] = i < n_det or consistent(o, expect[i - n_det])
+                o["vd_ok"] = i < n_hi or i >= n_roi0 or (consistent(o, ex(i)) and near(o, i))
             pres_thr = lambda h: (2.0 if not h["vd_ok"] else self.vd_presence if self.vd_presence is not None else self.presence_thresh) \
                 if h["vd_prop"] else self.presence_thresh
             # proposals: accepted on presence alone, ranked below every detector box (detector score vd_prop_score)
             fuse_thr = lambda h: 0.0 if h["vd_prop"] else self.fuse_thresh
+            if track_rules:
+                for i, h in [(i, h) for i, h in enumerate(hands[:n_det])] + [(i, o) for i, o in other if i < n_det]:
+                    tr = trk[i]
+                    h["vd_low"], h["vd_conf"] = i >= n_hi, tr is not None and tr["hits"] >= self.vd_hits and weak(tr)
+                    big = getattr(self, "vd_min_px", 0) <= 0 or max(boxes[i][2] - boxes[i][0], boxes[i][3] - boxes[i][1]) >= self.vd_min_px
+                    h["vd_conf"] = h["vd_conf"] and big
+                    if self.vd_ema > 0 and tr is not None and tr.get("ema") is not None and big:
+                        a, p0 = self.vd_ema, h.get("presence", 1.0)
+                        d, p = a * tr["ema"][0] + (1 - a) * h["det_score"], a * tr["ema"][1] + (1 - a) * p0
+                        h["_gate"] = (max(h["score"], float(np.sqrt(d * p))), max(p0, p))
+                base_p, base_f, relax = pres_thr, fuse_thr, self.vd_relax
+                pres_thr = lambda h: (2.0 if not h["vd_ok"] else self.presence_thresh) if h.get("vd_low") else base_p(h)
+                fuse_thr = lambda h: (relax or 0.0) if h.get("vd_low") else relax if relax is not None and h.get("vd_conf") else base_f(h)
+        if deferred and self.body_near > 0:
+            br = self.body_relax if self.body_relax is not None else self.fuse_thresh
+            g_ = lambda h: h["_gate"][0] if "_gate" in h else h["score"]
+            p_ = lambda h: h["_gate"][1] if "_gate" in h else h.get("presence", 1.0)
+            side = lambda i: max(boxes[i][2] - boxes[i][0], boxes[i][3] - boxes[i][1])
+            if any(p_(h) >= pres_thr(h) and br <= g_(h) < fuse_thr(h) and side(i) >= getattr(self, "body_min_px", 0)
+                   for i, h in [(i, h) for i, h in enumerate(hands[:n_hi])] + [(i, o) for i, o in other if i < n_hi]):
+                from fah.body import arms, nearest_arm
+
+                persons = self.body(image_bgr)
+                self.body_last = dict(frame=self._body_k - 1, persons=persons)
+                arms_ = arms(persons, self.body_kp, self.body_roi_k)
+                hb = np.asarray(boxes[:n_hi], np.float32).reshape(-1, 4)
+                barm = nearest_arm(hb, arms_, self.body_near)
+                bnear = barm >= 0
+                if getattr(self, "body_min_px", 0) > 0 and len(hb):
+                    big = np.maximum(hb[:, 2] - hb[:, 0], hb[:, 3] - hb[:, 1]) >= self.body_min_px
+                    barm, bnear = np.where(big, barm, -1), bnear & big
+        if roi_arm or bnear is not None:
+            for i, h in [(i, h) for i, h in enumerate(hands)] + other:
+                if i >= n_roi0:
+                    a = roi_arm[i - n_roi0]
+                    h["body_roi"] = True
+                    h["body_ok"] = bool(np.linalg.norm(np.asarray(h["keypoints_2d"], np.float64)[0] - a["wrist"]) < self.body_roi_wrist * a["length"])
+                elif bnear is not None and i < n_hi and bnear[i]:
+                    h["body_near"], h["body_arm"] = True, int(barm[i])
+            if bnear is not None and getattr(self, "body_one", False):
+                best = {}
+                for i, h in enumerate(hands[:n_hi]):
+                    if h.get("body_near") and (h["body_arm"] not in best or h["score"] > hands[best[h["body_arm"]]]["score"]):
+                        best[h["body_arm"]] = i
+                keep_i = set(best.values())
+                for i, h in [(i, h) for i, h in enumerate(hands[:n_hi])] + [(i, o) for i, o in other if i < n_hi]:
+                    if h.get("body_near") and i not in keep_i:
+                        h["body_near"] = False
+            b_p, b_f, b_r = pres_thr, fuse_thr, self.body_relax
+            pres_thr = lambda h: (self.presence_thresh if h["body_ok"] else 2.0) if h.get("body_roi") else b_p(h)
+            fuse_thr = lambda h: 0.0 if h.get("body_roi") else min(b_f(h), b_r) if b_r is not None and h.get("body_near") else b_f(h)
+        gate = lambda h: h["_gate"][0] if "_gate" in h else h["score"]
+        pres = lambda h: h["_gate"][1] if "_gate" in h else h.get("presence", 1.0)
         lo_thr = min(self.fuse_thresh, self.pair_fuse) if self.pair_keep > 0 and self.pair_fuse is not None else self.fuse_thresh
         if vd is not None:  # sides the video detector looked at and found empty (vd_gate_fill)
             self._vd_empty |= {pid[i - n_det] for i, h in enumerate(hands) if h["vd_prop"] and i - n_det < len(pid) and h["vd_ok"]
                                and h.get("presence", 1.0) < pres_thr(h)}
-        hands = [h for h in hands if h.get("presence", 1.0) >= pres_thr(h) and h["score"] >= min(lo_thr, fuse_thr(h))]
+            self._vd_empty |= {trk[i]["id"] for i in range(n_hi, n_det) if hands[i]["vd_ok"] and pres(hands[i]) < pres_thr(hands[i])}
+        ks = getattr(self, "keep_side", 0)
+        side_ok = lambda h: not ks or h.get("vd_prop") or h.get("side_score", 1.0) >= ks
+        ver = getattr(self, "verifier", None)
+        if ver is not None:
+            vc = [h for h in hands if pres(h) >= pres_thr(h) and gate(h) >= min(lo_thr, fuse_thr(h)) and side_ok(h) and not h.get("vd_prop")]
+            vc += [o for _, o in other if pres(o) >= pres_thr(o) and side_ok(o) and not o.get("vd_prop")]
+            todo = [h for h in vc if self.verifier_band is None or h["score"] < self.verifier_band]
+            for h in vc:
+                h["verifier"] = 1.0
+            held, trs = {}, [None] * len(todo)
+            if todo and getattr(self, "verifier_track", False) and vd is not None:
+                trs = vd.match(np.array([np.asarray(h["bbox"], np.float32) for h in todo]))
+                for k, (h, tr) in enumerate(zip(todo, trs)):
+                    c = self._ver_cache.get(tr["id"]) if tr is not None else None
+                    if c is not None and (box_iou(c[1], h["bbox"]) >= vd.match_iou or vd._covers(h["bbox"], c[1])):
+                        held[k] = c[0]
+            run = [k for k in range(len(todo)) if k not in held]
+            for k, v in held.items():
+                todo[k]["verifier"] = v
+            if run:
+                vb = np.array([np.asarray(todo[k]["bbox"], np.float32) for k in run])
+                fk = {}
+                if getattr(self, "verifier_fast", False):
+                    from fah.frame_cache import frame_tensor
+
+                    fk = dict(frame=frame_tensor(image_bgr, ver.device), joint=True)
+                if getattr(ver, "n_extra", 0) > 0 and persons is not None:
+                    from fah.body import arm_features
+
+                    vs = ver(image_bgr, vb, extra=arm_features(vb, arms_ or [], persons), **fk)
+                else:
+                    vs = ver(image_bgr, vb, **fk)
+                for k, v in zip(run, vs):
+                    todo[k]["verifier"] = float(v)
+                    if trs[k] is not None:
+                        self._ver_cache[trs[k]["id"]] = (float(v), np.asarray(todo[k]["bbox"], np.float32).copy())
+        vf = getattr(self, "verifier_fuse", 0)
+        vt = self.verifier_thresh if ver is None or self.verifier_thresh > 0 else (getattr(ver, "thresh", None) or 0.0)
+        ver_ok = lambda h: ver is None or h.get("vd_prop") or (h.get("verifier", 1.0) >= vt and
+                                                                (not vf or np.sqrt(h["det_score"] * h.get("verifier", 1.0)) >= vf))
+        hands = [h for h in hands if pres(h) >= pres_thr(h) and gate(h) >= min(lo_thr, fuse_thr(h)) and side_ok(h) and ver_ok(h)]
         if getattr(self, "edge_score", 0) > 0 and (not self.edge_track or vd is not None):  # truncated hands at the border
             ih, iw = image_bgr.shape[:2]
             edge = lambda b: b[0] <= 2 or b[1] <= 2 or b[2] >= iw - 3 or b[3] >= ih - 3
@@ -418,9 +648,17 @@ class FAHMethod:
             ok = lambda h: h.get("vd_prop") or not edge(h["bbox"]) or h["score"] >= self.edge_score or (self.edge_track and tracked(h["bbox"]))
             hands = [h for h in hands if ok(h)]
             other = [(i, o) for i, o in other if ok(o)]
+        sep = getattr(self, "vd_low_sep", 0)
+        if sep > 0 and vd is not None:
+            real = [np.asarray(h["bbox"], np.float64) for h in hands if not h.get("vd_low") and not h.get("vd_prop")]
+            cen = lambda b: (b[:2] + b[2:]) / 2
+            lone = lambda h: all(np.linalg.norm(cen(np.asarray(h["bbox"], np.float64)) - cen(r)) >= sep * max(h["bbox"][2] - h["bbox"][0],
+                                                                                                        h["bbox"][3] - h["bbox"][1]) for r in real)
+            hands = [h for h in hands if not h.get("vd_low") or lone(h)]
+            other = [(i, o) for i, o in other if not o.get("vd_low") or lone(o)]
         hands.sort(key=lambda h: -h["score"])
         if self.pair_wrist > 0:  # identity NMS: one hand per wrist, whatever the boxes' overlap / side
-            cand = hands + [o for _, o in other if o.get("presence", 1.0) >= pres_thr(o)]
+            cand = hands + [o for _, o in other if pres(o) >= pres_thr(o) and side_ok(o) and ver_ok(o)]
             cand.sort(key=lambda h: -h["score"] * h.get("_rank_side", h.get("side_score", 1.0)))
 
             def same(h, k):  # one hand: wrists within pair_wrist x palm, unless two confident opposite sides touch there
@@ -432,14 +670,14 @@ class FAHMethod:
 
             keep = []
             for h in cand:
-                if h["score"] >= fuse_thr(h) and not any(same(h, k) for k in keep):
+                if gate(h) >= fuse_thr(h) and not any(same(h, k) for k in keep):
                     keep.append(h)
             return keep
         keep = []  # cross-handedness NMS (YOLO's NMS is per class)
         for h in hands:
             clash = [k for k in keep if box_iou(h["bbox"], k["bbox"]) >= 0.5 or box_ioa(h["bbox"], k["bbox"]) > self.contain_thresh]
             if not clash:
-                if h["score"] >= fuse_thr(h):  # below it (pair_fuse): only as the partner of a kept hand
+                if gate(h) >= fuse_thr(h):  # below it (pair_fuse): only as the partner of a kept hand
                     keep.append(h)
             elif self.pair_keep > 0 and len(clash) == 1 and bool(clash[0]["is_right"]) != bool(h["is_right"]) and not clash[0].get("paired"):
                 # interacting hands (clasped / stacked): the other side kept when its joints lie on another hand
@@ -784,6 +1022,17 @@ class FAHMethod:
                     elif any(i is not None and dj.count(i) > 1 for i in dj):
                         split_shared_masks(dm, dj, hands, self._mano_faces(), image_bgr.shape[:2])
         n0 = len(out)
+        jp, jr = getattr(self, "vd_low_jbox", 0), getattr(self, "body_roi_jbox", 0)
+
+        def out_box(h):
+            pad = jp if h.get("vd_low") else jr if h.get("body_roi") else 0
+            if not pad:
+                return h["bbox"]
+            j = np.asarray(h.get("keypoints_2d_mano", h["keypoints_2d"]), np.float64)
+            lo, hi = j.min(0), j.max(0)
+            p, (ih, iw) = pad * float((hi - lo).max()), image_bgr.shape[:2]
+            return np.array([max(lo[0] - p, 0), max(lo[1] - p, 0), min(hi[0] + p, iw - 1), min(hi[1] + p, ih - 1)], np.float32)
+
         for k, h in enumerate(hands):
             verts = None
             if "vertices_mano" in h:  # MHR-free dense keypoint model: MANO-topology vertices predicted directly
@@ -792,7 +1041,7 @@ class FAHMethod:
                 W, idx = self.vreg
                 verts = W @ h["vertices"][idx]  # MANO-topology vertices (camera frame)
             out.append(dict(
-                is_right=h["is_right"], score=h["score"], bbox=h["bbox"],
+                is_right=h["is_right"], score=h["score"], bbox=out_box(h),
                 joints3d=h.get("keypoints_3d_mano", h["keypoints_3d"]),
                 joints3d_mhr=h["keypoints_3d"],
                 verts3d=verts,
@@ -852,6 +1101,8 @@ class FAHMethod:
                     o["parts_roi"] = (x0, y0, np.where(m.reshape(roi.shape), roi, 0).astype(np.uint8))
         if tap is not None:
             self._video_contact(tap, hands, out[n0:])
+        if getattr(self, "out_min_px", 0) > 0:
+            out = [o for o in out if max(o["bbox"][2] - o["bbox"][0], o["bbox"][3] - o["bbox"][1]) >= self.out_min_px]
         return out
 
     def _video_contact(self, tap, hands, outs):
